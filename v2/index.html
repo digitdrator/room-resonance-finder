@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Резонансы комнаты</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Резонансы комнаты</h1>
+    <p class="lead">Колонка играет плавный свип, микрофон телефона записывает, приложение строит АЧХ комнаты с точностью ~0.2&nbsp;Гц и показывает частоты, которые комната усиливает.</p>
+  </header>
+
+  <section class="card">
+    <h2><span class="step">1</span> Подготовка</h2>
+    <ul class="tips">
+      <li><b>Колонка</b> — в угол комнаты (в углу возбуждаются все резонансы). Bluetooth подойдёт.</li>
+      <li><b>Телефон</b> — в точку, где сидишь/слушаешь, экраном вверх, не в руке.</li>
+      <li>Громкость — заметно громко, но без дребезга. Тишина в комнате на время замера.</li>
+      <li>Без колонки (динамик телефона) — нормально работает только выше ~150–300&nbsp;Гц: ванная, кладовка, маленькие помещения.</li>
+    </ul>
+    <label class="field">Микрофон
+      <select id="mic-select"><option value="">По умолчанию</option></select>
+    </label>
+    <p id="mic-warning" class="warn" hidden></p>
+    <div class="row">
+      <button id="mic-btn" class="primary">Включить микрофон</button>
+      <button id="tone-test-btn" disabled>Тест-тон 100 Гц</button>
+    </div>
+    <div class="meter"><div id="meter-fill"></div></div>
+    <p id="mic-status" class="muted">Микрофон выключен.</p>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">2</span> Режим</h2>
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="mode" value="300" checked> Колонка, комната<br><small>15–300 Гц</small></label>
+      <label><input type="radio" name="mode" value="1000"> Маленькое помещение / только телефон<br><small>15–1000 Гц</small></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">3</span> Эталон колонки <small class="muted">(необязательно, но точнее)</small></h2>
+    <p class="muted">Поднеси микрофон телефона вплотную (1–2&nbsp;см) к динамику колонки и запусти. Так записывается «голос» самой колонки, и потом он вычитается — остаётся только комната. Делается один раз для пары колонка+телефон.</p>
+    <div class="row">
+      <button id="ref-btn" disabled>Записать эталон</button>
+      <button id="ref-clear-btn" hidden>Сбросить эталон</button>
+    </div>
+    <p id="ref-status" class="muted">Эталона нет — кривая будет включать характер колонки.</p>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">4</span> Замер</h2>
+    <p class="muted">Займёт ~12&nbsp;секунд. Сделай 3–4 замера в разных точках: настоящий резонанс остаётся на той же частоте, меняется только его сила.</p>
+    <div class="row">
+      <button id="measure-btn" class="primary" disabled>Замерить</button>
+    </div>
+    <div class="progress" hidden><div id="progress-fill"></div></div>
+    <p id="measure-status" class="muted"></p>
+  </section>
+
+  <section class="card" id="results" hidden>
+    <h2>Результат</h2>
+    <p id="summary"></p>
+    <div class="chart-wrap"><canvas id="chart"></canvas></div>
+    <p class="legend muted">Серым — частоты, где сигнал не выше шума: там результат недостоверен. Пунктир — средний уровень, пики над ним и есть резонансы. Риски снизу — расчётные моды по размерам комнаты.</p>
+    <h3>Найденные резонансы</h3>
+    <ol id="peaks" class="peaks"></ol>
+    <h3>Точки замера</h3>
+    <ul id="positions" class="positions"></ul>
+    <div class="row"><button id="clear-all-btn">Удалить все замеры</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Размеры комнаты <small class="muted">(для сверки с расчётом)</small></h2>
+    <div class="dims">
+      <label class="field">Длина, м<input id="dim-l" type="number" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="field">Ширина, м<input id="dim-w" type="number" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="field">Высота, м<input id="dim-h" type="number" inputmode="decimal" step="0.01" min="0"></label>
+    </div>
+    <p id="modes-summary" class="muted">Введи размеры — покажу, где по физике должны быть резонансы (f = 343 / 2L).</p>
+  </section>
+
+  <section class="card" id="tone-card">
+    <h2>Проверка на слух</h2>
+    <p class="muted">Включи тон и медленно двигай частоту: на резонансе звук заметно громче и «гудит».</p>
+    <div class="row">
+      <button id="tone-btn">▶ Тон</button>
+      <button data-nudge="-1">−1</button>
+      <output id="tone-freq">60 Гц</output>
+      <button data-nudge="1">+1</button>
+    </div>
+    <input id="tone-slider" type="range" min="20" max="400" step="0.5" value="60">
+  </section>
+
+  <footer class="muted">Измерение относительное: микрофон телефона не откалиброван, поэтому важна форма кривой, а не абсолютные децибелы.</footer>
+</main>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
