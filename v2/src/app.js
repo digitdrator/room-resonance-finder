@@ -15,7 +15,7 @@ import {
   mergePeaks,
   findSeries,
   tuneToRoom,
-  partialName,
+
 } from "./music.js";
 
 // ---------- constants ----------
@@ -421,6 +421,7 @@ function renderSeries(merged, reliableFrom) {
     txt += `<div class="muted">Пики: ${members}.`;
     const closest = dims.length ? dims.reduce((a, b) => (Math.abs(b - s.distanceM) < Math.abs(a - s.distanceM) ? b : a)) : null;
     if (closest && Math.abs(closest - s.distanceM) / closest < 0.08) txt += ` Совпадает с размером ${closest} м.`;
+    else if (closest) txt += " Ни с одним размером комнаты не совпадает — возможно, случайное совпадение кратностей разных стен.";
     if (s.missingBelow.length) {
       txt += ` <b>Первая мода ~${s.missingBelow[0].toFixed(1)} Гц</b> (${formatNote(s.missingBelow[0], state.track.a4)}) ниже зоны, где есть сигнал — колонка до неё не достаёт, но по ряду она почти наверняка есть. Её стоит проверить на колонке с басом.`;
     }
@@ -455,15 +456,21 @@ function readTrackInputs() {
 }
 for (const el of [trackNote, trackA4, trackBpm, trackRange]) el.addEventListener("input", readTrackInputs);
 
-// The octave of the tonic that is most useful to drone: the one whose
-// fundamental (or overtone) hit the strongest resonance.
+// Drone: the shifted tonic in a low octave (27-55 Hz). Played with
+// harmonics, its 2f, 3f, 4f... cover the whole bass range, so whatever
+// partial lines up with a mode will make the room ring.
 function droneFreq(option, tonicHz) {
-  const strongest = option.matches.slice().sort((a, b) => b.peak.prominenceDb * b.strength - a.peak.prominenceDb * a.strength)[0];
-  if (strongest) return strongest.target.fundamental;
   let f = tonicHz * option.ratio;
-  while (f > 80) f /= 2;
-  while (f < 30) f *= 2;
+  while (f >= 55) f /= 2;
+  while (f < 27.5) f *= 2;
   return f;
+}
+
+// Which degree of the track's key a matched overtone sounds as.
+function degreeName(n) {
+  let odd = n;
+  while (odd % 2 === 0) odd /= 2;
+  return { 1: "тоника", 3: "квинта", 5: "терция", 7: "септима" }[odd] || `${n}-я гармоника`;
 }
 
 function renderTrack(merged) {
@@ -495,7 +502,7 @@ function renderTrack(merged) {
     const matches = o.matches
       .slice()
       .sort((a, b) => a.peak.freq - b.peak.freq)
-      .map((m) => `<li>${fmtHz(m.peak.freq)} (+${m.peak.prominenceDb.toFixed(1)} дБ) ← ${formatNote(m.target.fundamental, t.a4)}, ${partialName(m.target.n)}</li>`)
+      .map((m) => `<li>${fmtHz(m.peak.freq)} (+${m.peak.prominenceDb.toFixed(1)} дБ) — ${formatNote(m.target.f, t.a4)}, ${degreeName(m.target.n)} трека</li>`)
       .join("");
     div.innerHTML =
       `<div class="head">${sign}${Math.abs(o.cents)} центов — ${o.cents === 0 ? "оставить как есть" : speed}${bpmTxt}</div>` +
