@@ -35,7 +35,7 @@ Static files, no build. Needs HTTPS (or localhost) for the microphone.
 
 ```
 python -m http.server 8765   # then open http://localhost:8765/v2/
-node --test v2/tests/        # DSP tests on a synthetic room
+node --test v2/tests/dsp.test.js v2/tests/music.test.js
 ```
 
 ## Hardware
@@ -45,3 +45,14 @@ node --test v2/tests/        # DSP tests on a synthetic room
   to hands-free mode if its mic is opened; the app warns about this.
 - Phone speaker only: useful above roughly 150–300 Hz (small rooms,
   bathrooms). Below that the app shows a grey "no data" zone.
+
+## Music tools (`src/music.js`)
+
+- **Series**: looks for peaks that are multiples of one step f0 (one wall
+  pair gives f0, 2f0, 3f0...). Infers a first mode below the speaker's
+  range and the wall distance (343 / 2f0).
+- **Track to room**: given the track's tonic, searches pitch shifts
+  (±50...300 cents) where the tonic in any octave, or its overtones
+  (n = 1..8, weighted 1/sqrt(n)), land on the room's resonances. Shows the
+  speed change (and BPM) and plays a harmonic-rich drone, shifted and
+  unshifted, to compare by ear.

@@ -138,14 +138,30 @@ export async function playAndRecord(samples, { gain = 0.5, prerollSec = 0.4, tai
   return { recorded, prerollSec: actualPreroll, sampleRate: c.sampleRate };
 }
 
-export function playTone(freq, gain = 0.3) {
+let toneRich = false;
+let richWave = null;
+
+// rich: note with harmonics 1..8 at 1/n amplitude (saw-like, band-limited),
+// so its overtones can excite modes even when the fundamental can't.
+export function playTone(freq, gain = 0.3, { rich = false } = {}) {
   const c = getContext();
   if (c.state === "suspended") c.resume();
-  if (toneOsc) {
+  if (toneOsc && toneRich === rich) {
     toneOsc.frequency.setTargetAtTime(freq, c.currentTime, 0.02);
     return;
   }
+  if (toneOsc) stopTone();
   toneOsc = c.createOscillator();
+  toneRich = rich;
+  if (rich) {
+    if (!richWave) {
+      const re = new Float32Array(9);
+      const im = new Float32Array(9);
+      for (let n = 1; n <= 8; n++) im[n] = 1 / n;
+      richWave = c.createPeriodicWave(re, im);
+    }
+    toneOsc.setPeriodicWave(richWave);
+  }
   toneOsc.frequency.value = freq;
   toneGain = c.createGain();
   toneGain.gain.value = 0;

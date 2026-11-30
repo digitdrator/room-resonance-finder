@@ -8,6 +8,15 @@ import {
   nearestMode,
   countConfirmations,
 } from "./dsp.js";
+import {
+  NOTE_NAMES,
+  noteFreq,
+  formatNote,
+  mergePeaks,
+  findSeries,
+  tuneToRoom,
+  partialName,
+} from "./music.js";
 
 // ---------- constants ----------
 
@@ -59,6 +68,7 @@ const state = {
   measurements: [], // { id, name, color, time, f0, df, db[], snr[]|null, latencyMs }
   activeId: null,
   dims: { l: "", w: "", h: "" },
+  track: { pc: 9, a4: 440, bpm: "", range: 100 },
   busy: false,
 };
 let sweepCache = null;
@@ -75,6 +85,7 @@ function load() {
       measurements: Array.isArray(s.measurements) ? s.measurements : [],
       activeId: s.activeId ?? null,
       dims: s.dims || state.dims,
+      track: { ...state.track, ...(s.track || {}) },
     });
   } catch {
     // storage unavailable or corrupt — start fresh
@@ -83,8 +94,8 @@ function load() {
 
 function save() {
   try {
-    const { fmax, ref, measurements, activeId, dims } = state;
-    localStorage.setItem(STORE_KEY, JSON.stringify({ fmax, ref, measurements, activeId, dims }));
+    const { fmax, ref, measurements, activeId, dims, track } = state;
+    localStorage.setItem(STORE_KEY, JSON.stringify({ fmax, ref, measurements, activeId, dims, track }));
   } catch {
     // quota / private mode — results still work for this visit
   }
@@ -366,7 +377,10 @@ function render() {
   renderModesSummary();
   const ms = state.measurements;
   resultsCard.hidden = ms.length === 0;
-  if (!ms.length) return;
+  if (!ms.length) {
+    renderTrack([]);
+    return;
+  }
   if (!ms.some((m) => m.id === state.activeId)) state.activeId = ms[ms.length - 1].id;
   const active = ms.find((m) => m.id === state.activeId);
   const act = analyze(active);
@@ -377,6 +391,144 @@ function render() {
   renderPeaks(act, allPeakLists, modes);
   renderPositions();
   drawChart(act, modes);
+
+  const merged = mergePeaks(allPeakLists);
+  const reliableFrom = Math.min(...ms.map(lowestReliableFreq));
+  renderSeries(merged, reliableFrom);
+  renderTrack(merged);
+}
+
+// ---------- harmonic series ----------
+
+const seriesEl = $("series");
+
+function renderSeries(merged, reliableFrom) {
+  seriesEl.innerHTML = "";
+  const series = findSeries(merged, {
+    reliableFromHz: isFinite(reliableFrom) ? reliableFrom : 20,
+    maxFreq: Math.min(220, state.fmax),
+  });
+  if (!series.length) {
+    seriesEl.innerHTML = '<p class="muted">Рядов с одинаковым шагом не видно (нужно хотя бы 2 пика, кратных одной частоте).</p>';
+    return;
+  }
+  const dims = [parseFloat(state.dims.l), parseFloat(state.dims.w), parseFloat(state.dims.h)].filter((d) => d > 0);
+  for (const s of series) {
+    const div = document.createElement("div");
+    div.className = "series-item";
+    const members = s.members.map((m) => `${fmtHz(m.freq)} (${m.n}×)`).join(", ");
+    let txt = `<div class="head">Шаг ~${s.f0.toFixed(1)} Гц → расстояние между стенами ≈ ${s.distanceM.toFixed(2)} м</div>`;
+    txt += `<div class="muted">Пики: ${members}.`;
+    const closest = dims.length ? dims.reduce((a, b) => (Math.abs(b - s.distanceM) < Math.abs(a - s.distanceM) ? b : a)) : null;
+    if (closest && Math.abs(closest - s.distanceM) / closest < 0.08) txt += ` Совпадает с размером ${closest} м.`;
+    if (s.missingBelow.length) {
+      txt += ` <b>Первая мода ~${s.missingBelow[0].toFixed(1)} Гц</b> (${formatNote(s.missingBelow[0], state.track.a4)}) ниже зоны, где есть сигнал — колонка до неё не достаёт, но по ряду она почти наверняка есть. Её стоит проверить на колонке с басом.`;
+    }
+    txt += "</div>";
+    div.innerHTML = txt;
+    seriesEl.appendChild(div);
+  }
+}
+
+// ---------- track tuning ----------
+
+const trackNote = $("track-note");
+const trackA4 = $("track-a4");
+const trackBpm = $("track-bpm");
+const trackRange = $("track-range");
+const trackResult = $("track-result");
+
+for (let i = 0; i < 12; i++) {
+  const o = document.createElement("option");
+  o.value = i;
+  o.textContent = NOTE_NAMES[i];
+  trackNote.appendChild(o);
+}
+
+function readTrackInputs() {
+  state.track.pc = Number(trackNote.value);
+  state.track.a4 = parseFloat(trackA4.value) > 300 ? parseFloat(trackA4.value) : 440;
+  state.track.bpm = trackBpm.value;
+  state.track.range = Number(trackRange.value);
+  save();
+  render();
+}
+for (const el of [trackNote, trackA4, trackBpm, trackRange]) el.addEventListener("input", readTrackInputs);
+
+// The octave of the tonic that is most useful to drone: the one whose
+// fundamental (or overtone) hit the strongest resonance.
+function droneFreq(option, tonicHz) {
+  const strongest = option.matches.slice().sort((a, b) => b.peak.prominenceDb * b.strength - a.peak.prominenceDb * a.strength)[0];
+  if (strongest) return strongest.target.fundamental;
+  let f = tonicHz * option.ratio;
+  while (f > 80) f /= 2;
+  while (f < 30) f *= 2;
+  return f;
+}
+
+function renderTrack(merged) {
+  const t = state.track;
+  if (!merged.length) {
+    trackResult.innerHTML = '<p class="muted">Сначала сделай замер — нужны найденные резонансы.</p>';
+    return;
+  }
+  const tonicHz = noteFreq(t.pc, 1, t.a4); // octave doesn't matter: all octaves are checked
+  const { current, options } = tuneToRoom(merged, tonicHz, { rangeCents: t.range, fmax: state.fmax });
+  trackResult.innerHTML = "";
+  const bpm = parseFloat(t.bpm);
+
+  const head = document.createElement("p");
+  head.innerHTML = `Без изменений тоника ${NOTE_NAMES[t.pc]} попадает в комнату на <b>${Math.round(current.relative * 100)}%</b> от лучшего варианта.`;
+  trackResult.appendChild(head);
+
+  if (!options.length) {
+    trackResult.insertAdjacentHTML("beforeend", '<p class="muted">В этом диапазоне сдвигов совпадений с резонансами нет.</p>');
+    return;
+  }
+
+  for (const o of options) {
+    const div = document.createElement("div");
+    div.className = "tune-option";
+    const sign = o.cents > 0 ? "+" : o.cents < 0 ? "−" : "±";
+    const speed = `${o.speedPct >= 0 ? "быстрее" : "медленнее"} на ${Math.abs(o.speedPct).toFixed(2)}%`;
+    const bpmTxt = bpm > 0 ? ` · ${bpm} → ${(bpm * o.ratio).toFixed(2)} BPM` : "";
+    const matches = o.matches
+      .slice()
+      .sort((a, b) => a.peak.freq - b.peak.freq)
+      .map((m) => `<li>${fmtHz(m.peak.freq)} (+${m.peak.prominenceDb.toFixed(1)} дБ) ← ${formatNote(m.target.fundamental, t.a4)}, ${partialName(m.target.n)}</li>`)
+      .join("");
+    div.innerHTML =
+      `<div class="head">${sign}${Math.abs(o.cents)} центов — ${o.cents === 0 ? "оставить как есть" : speed}${bpmTxt}</div>` +
+      `<div class="fit-bar"><div style="width:${Math.round(o.relative * 100)}%"></div></div>` +
+      `<ul class="matches">${matches || "<li>слабые совпадения</li>"}</ul>`;
+    const row = document.createElement("div");
+    row.className = "row";
+    const drone = droneFreq(o, tonicHz);
+    const play = document.createElement("button");
+    play.className = "small";
+    play.textContent = `▶ Гул ${formatNote(drone, t.a4)}`;
+    play.addEventListener("click", () => {
+      setToneFreq(Math.round(drone * 10) / 10);
+      setToneUi(true);
+      audio.playTone(drone, SWEEP_GAIN, { rich: true });
+    });
+    const orig = document.createElement("button");
+    orig.className = "small";
+    orig.textContent = "▶ Без сдвига";
+    orig.addEventListener("click", () => {
+      const f = drone / o.ratio;
+      setToneFreq(Math.round(f * 10) / 10);
+      setToneUi(true);
+      audio.playTone(f, SWEEP_GAIN, { rich: true });
+    });
+    row.append(play, orig);
+    div.appendChild(row);
+    trackResult.appendChild(div);
+  }
+  trackResult.insertAdjacentHTML(
+    "beforeend",
+    '<p class="muted small-text">В DAW: «быстрее/медленнее на X%» — меняется и темп, и тон (как пластинка). Если темп трогать нельзя — pitch shift на те же центы. Сравни «Гул» и «Без сдвига»: со сдвигом комната должна отзываться заметно сильнее.</p>'
+  );
 }
 
 function renderSummary(m, act, allPeakLists) {
@@ -436,7 +588,7 @@ function renderPeaks(act, allPeakLists, modes) {
     btn.addEventListener("click", () => {
       setToneFreq(Math.round(p.freq * 2) / 2);
       setToneUi(true);
-      audio.playTone(Number(toneSlider.value), SWEEP_GAIN);
+      audio.playTone(Number(toneSlider.value), SWEEP_GAIN, toneOpts());
     });
     li.append(f, btn, meta);
     peaksEl.appendChild(li);
@@ -676,7 +828,7 @@ toneBtn.addEventListener("click", () => {
     audio.stopTone();
     setToneUi(false);
   } else {
-    audio.playTone(Number(toneSlider.value), SWEEP_GAIN);
+    audio.playTone(Number(toneSlider.value), SWEEP_GAIN, toneOpts());
     setToneUi(true);
     testToneOn = false;
     toneTestBtn.textContent = "Тест-тон 100 Гц";
@@ -685,13 +837,23 @@ toneBtn.addEventListener("click", () => {
 
 toneSlider.addEventListener("input", () => {
   setToneFreq(Number(toneSlider.value));
-  if (toneBtn.dataset.on) audio.playTone(Number(toneSlider.value), SWEEP_GAIN);
+  if (toneBtn.dataset.on) audio.playTone(Number(toneSlider.value), SWEEP_GAIN, toneOpts());
 });
 
 for (const b of document.querySelectorAll("[data-nudge]")) {
   b.addEventListener("click", () => {
     setToneFreq(Number(toneSlider.value) + Number(b.dataset.nudge));
-    if (toneBtn.dataset.on) audio.playTone(Number(toneSlider.value), SWEEP_GAIN);
+    if (toneBtn.dataset.on) audio.playTone(Number(toneSlider.value), SWEEP_GAIN, toneOpts());
+  });
+}
+
+function toneOpts() {
+  const w = document.querySelector('input[name="wave"]:checked');
+  return { rich: !!w && w.value === "rich" };
+}
+for (const r of document.querySelectorAll('input[name="wave"]')) {
+  r.addEventListener("change", () => {
+    if (toneBtn.dataset.on) audio.playTone(Number(toneSlider.value), SWEEP_GAIN, toneOpts());
   });
 }
 
@@ -702,6 +864,10 @@ window.addEventListener("pagehide", () => audio.stopTone());
 load();
 for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = Number(r.value) === state.fmax;
 for (const [el, key] of [[dimL, "l"], [dimW, "w"], [dimH, "h"]]) el.value = state.dims[key] || "";
+trackNote.value = String(state.track.pc);
+trackA4.value = state.track.a4;
+trackBpm.value = state.track.bpm;
+trackRange.value = String(state.track.range);
 toneSlider.max = state.fmax;
 setToneFreq(Number(toneSlider.value));
 refreshMicList();

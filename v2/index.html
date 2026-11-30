@@ -68,6 +68,9 @@
     <p class="legend muted">Серым — частоты, где сигнал не выше шума: там результат недостоверен. Пунктир — средний уровень, пики над ним и есть резонансы. Риски снизу — расчётные моды по размерам комнаты.</p>
     <h3>Найденные резонансы</h3>
     <ol id="peaks" class="peaks"></ol>
+    <h3>Ряды резонансов</h3>
+    <p class="muted small-text">Каждая пара стен даёт ряд f, 2f, 3f… По найденным пикам можно вычислить первую моду, даже если колонка до неё не достаёт.</p>
+    <div id="series"></div>
     <h3>Точки замера</h3>
     <ul id="positions" class="positions"></ul>
     <div class="row"><button id="clear-all-btn">Удалить все замеры</button></div>
@@ -83,6 +86,27 @@
     <p id="modes-summary" class="muted">Введи размеры — покажу, где по физике должны быть резонансы (f = 343 / 2L).</p>
   </section>
 
+  <section class="card" id="track-card">
+    <h2>Трек под комнату</h2>
+    <p class="muted">Не глушить резонансы, а попасть в них: чуть ускорить или замедлить трек, чтобы его тоника и её обертоны легли на частоты, которые комната усиливает.</p>
+    <div class="dims">
+      <label class="field">Тоника трека
+        <select id="track-note"></select>
+      </label>
+      <label class="field">Строй A4, Гц<input id="track-a4" type="number" inputmode="decimal" step="0.1" value="440"></label>
+      <label class="field">BPM (необяз.)<input id="track-bpm" type="number" inputmode="decimal" step="0.1" min="0"></label>
+    </div>
+    <label class="field">Насколько можно сдвигать
+      <select id="track-range">
+        <option value="50">±50 центов (½ полутона)</option>
+        <option value="100" selected>±1 полутон</option>
+        <option value="200">±2 полутона</option>
+        <option value="300">±3 полутона</option>
+      </select>
+    </label>
+    <div id="track-result"><p class="muted">Сначала сделай замер — нужны найденные резонансы.</p></div>
+  </section>
+
   <section class="card" id="tone-card">
     <h2>Проверка на слух</h2>
     <p class="muted">Включи тон и медленно двигай частоту: на резонансе звук заметно громче и «гудит».</p>
@@ -93,6 +117,11 @@
       <button data-nudge="1">+1</button>
     </div>
     <input id="tone-slider" type="range" min="20" max="400" step="0.5" value="60">
+    <div class="seg compact" role="radiogroup">
+      <label><input type="radio" name="wave" value="sine" checked> Чистый синус</label>
+      <label><input type="radio" name="wave" value="rich"> С обертонами</label>
+    </div>
+    <p class="muted small-text">«С обертонами» — нота с гармониками 2f, 3f…: даже если колонка не тянет саму ноту, её обертоны могут попасть в резонансы.</p>
   </section>
 
   <footer class="muted">Измерение относительное: микрофон телефона не откалиброван, поэтому важна форма кривой, а не абсолютные децибелы.</footer>
